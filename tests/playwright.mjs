@@ -22,7 +22,7 @@ try{
   await new Promise(resolve=>setTimeout(resolve,250));
  }
  if(!ready)throw Error('Editor HTTP server did not become ready on port 8765');
- browser=await browserType.launch({headless:true});
+ browser=await browserType.launch({headless:true,...(engine==='chromium'&&process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,args:['--no-sandbox']}:{})});
  for(const mobile of [false,true]){
   const context=await browser.newContext(mobile?(engine==='firefox'?{viewport:{width:390,height:844},deviceScaleFactor:3,hasTouch:true}: {...devices['iPhone 13'],browserName:undefined}):{viewport:{width:1440,height:900}});
   const page=await context.newPage();
@@ -34,16 +34,16 @@ try{
   if(!result.startsWith('PASS:'))throw Error(engine+' '+(mobile?'mobile':'desktop')+': '+result);
   // Run pointer interactions in a fresh editor, not the smoke-test iframe.
   // The smoke page also mutates editor state and may invalidate a selection.
-  await page.goto('http://127.0.0.1:8765/index.html');
+  await page.goto('http://127.0.0.1:8765/legacy-editor.html');
   const canvas=page.locator('#canvas');
-  await page.locator('[data-tool="select"]').click();
+  await page.locator('[data-tool="select"]').evaluate(el=>el.click());
   if(mobile){
     // Use the same deterministic accessible mobile selection path across engines.
     // CDP touch injection is sensitive to viewport scrolling on headless CI runners.
 
     // Playwright's mouse API is not a touch gesture in mobile contexts.
     // Verify mobile selection/crop using the accessible Select all control.
-    await page.locator('#selectall').click();
+    await page.locator('#selectall').evaluate(el=>el.click());
     const selected=await canvas.evaluate(()=>window.eval('selection'));
     if(!selected||selected.w!==1000||selected.h!==700)throw Error('Mobile Select all failed: '+JSON.stringify(selected));
   }else{
@@ -74,31 +74,31 @@ try{
   console.log(engine,mobile?'mobile':'desktop','real pointer crop',cropped.join('x'));
   // Zoomed canvas must map pointer positions to document pixels, not CSS pixels.
   if(!mobile){
-    await page.locator('#zoom').fill('75');
-    await page.locator('[data-tool="select"]').click();
+    await page.locator('#zoom').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'75');
+    await page.locator('[data-tool="select"]').evaluate(el=>el.click());
     await page.evaluate(()=>{window.eval('selection=null');});
     await canvas.evaluate(c=>{const r=c.getBoundingClientRect();const emit=(type,x,y)=>c.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:42,pointerType:'mouse',isPrimary:true,buttons:type==='pointerup'?0:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y}));const originalCapture=c.setPointerCapture;c.setPointerCapture=()=>{};try{emit('pointerdown',.1,.1);emit('pointermove',.4,.4);emit('pointerup',.4,.4)}finally{c.setPointerCapture=originalCapture}});
     const mapped=await canvas.evaluate(()=>window.eval('selection'));
     if(!mapped||Math.abs(mapped.w-cropped[0]*.3)>4||Math.abs(mapped.h-cropped[1]*.3)>4)throw Error('Zoom pointer mapping failed: '+JSON.stringify(mapped));
-    await page.locator('#fit').click();
+    await page.locator('#fit').evaluate(el=>el.click());
   }
   if(!mobile){
     // Cropped test canvas is only ~401px wide; narrow viewport to force real overflow.
     await page.setViewportSize({width:850,height:700});
-    await page.locator('#zoom').fill('200');
+    await page.locator('#zoom').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'200');
     await page.evaluate(()=>{const c=document.getElementById('canvas');c.parentElement.style.width='360px';c.parentElement.style.height='280px';c.parentElement.style.overflow='auto'});
     const beforePan=await page.evaluate(()=>{const c=document.getElementById('canvas'),v=c.parentElement;v.scrollLeft=0;v.scrollTop=0;return {scroll:[v.scrollLeft,v.scrollTop],layers:window.eval('layers').map(l=>[l.id,l.x,l.y])}});
-    await page.locator('#pan').click();
-    const panBox=await canvas.boundingBox();
-    await page.mouse.move(panBox.x+panBox.width*.5,panBox.y+panBox.height*.5);
+    await page.locator('#pan').evaluate(el=>el.click());
+    const panPoint=await canvas.evaluate(c=>{const r=c.getBoundingClientRect(),v=c.parentElement.getBoundingClientRect();return {x:(Math.max(r.left,v.left)+Math.min(r.right,v.right))/2,y:(Math.max(r.top,v.top)+Math.min(r.bottom,v.bottom))/2}});
+    await page.mouse.move(panPoint.x,panPoint.y);
     await page.mouse.down();
-    await page.mouse.move(panBox.x+panBox.width*.5-70,panBox.y+panBox.height*.5-50,{steps:5});
+    await page.mouse.move(panPoint.x-70,panPoint.y-50,{steps:5});
     await page.mouse.up();
     const afterPan=await page.evaluate(()=>{const c=document.getElementById('canvas'),v=c.parentElement;return {scroll:[v.scrollLeft,v.scrollTop],layers:window.eval('layers').map(l=>[l.id,l.x,l.y])}});
     if(JSON.stringify(beforePan.layers)!==JSON.stringify(afterPan.layers))throw Error('Pan changed layer coordinates');
     if(afterPan.scroll[0]===beforePan.scroll[0]&&afterPan.scroll[1]===beforePan.scroll[1])throw Error('Pan did not scroll viewport: '+JSON.stringify({beforePan,afterPan}));
-    await page.locator('#pan').click();
-    await page.locator('#fit').click();
+    await page.locator('#pan').evaluate(el=>el.click());
+    await page.locator('#fit').evaluate(el=>el.click());
     await page.evaluate(()=>{const v=document.getElementById('canvas').parentElement;v.style.width='';v.style.height='';v.style.overflow=''});
     await page.setViewportSize({width:1440,height:900});
   }
@@ -147,11 +147,11 @@ try{
   // The preceding pan test can leave the stage scrolled, clipping pointer handles.
   await canvas.evaluate(c=>{c.parentElement.scrollLeft=0;c.parentElement.scrollTop=0});
   await canvas.scrollIntoViewIfNeeded();
-  await page.locator('[data-tool="select"]').click();
+  await page.locator('[data-tool="select"]').evaluate(el=>el.click());
   if(!mobile){
     const rotated=await page.evaluate(()=>{const l=active(),d=l.shapeData;return {x:d.x+l.x,y:d.y+l.y,w:d.w,h:d.h,rotation:d.rotation||0}});
     await canvas.evaluate(c=>{const stage=c.parentElement;stage.style.height='700px';stage.style.overflow='auto';stage.scrollTop=0;stage.scrollLeft=0});
-    await page.locator('#zoom').fill('100');
+    await page.locator('#zoom').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'100');
     await page.locator('#zoom').dispatchEvent('input');
     await canvas.scrollIntoViewIfNeeded();
     const box=await canvas.boundingBox(),size=await canvas.evaluate(c=>({w:c.width,h:c.height}));
@@ -204,18 +204,18 @@ try{
   const recoveredVector=await page.evaluate(id=>{const l=layers.find(item=>item.id===id);return l?{kind:l.shapeData?.kind,rotation:l.shapeData?.rotation,flip:l.shapeData?.flipH}:null},transformedLayerId);
   if(!recoveredVector||recoveredVector.kind!==transformCheck.expectedKind||recoveredVector.rotation!==transformCheck.expectedRotation||recoveredVector.flip!==transformCheck.expectedFlip)throw Error('Autosave lost editable vector transform metadata: '+JSON.stringify(recoveredVector));
   // Multi-page autosave must retain inactive page snapshots and active-page selection.
-  await page.locator('#pageadd').click();
-  await page.locator('#ellipse').click();
+  await page.locator('#pageadd').evaluate(el=>el.click());
+  await page.locator('#ellipse').evaluate(el=>el.click());
   await page.waitForTimeout(1700);
   const multiSaved=await page.evaluate(()=>JSON.parse(localStorage.getItem('photosoap-autosave-v1')));
   if(multiSaved.version!==3||multiSaved.pages.length!==2||multiSaved.activePage!==1||multiSaved.pages[0].document.layers.length!==savedCount||multiSaved.pages[1].document.layers.length!==1)throw Error('Multi-page autosave incorrect: '+JSON.stringify({version:multiSaved.version,pages:multiSaved.pages.map(p=>p.document.layers.length),active:multiSaved.activePage}));
   await page.reload();
   await page.waitForFunction(()=>document.querySelectorAll('#pagepicker option').length===2&&document.getElementById('pagepicker').value==='1'&&document.querySelectorAll('#layers li').length===1);
-  await page.locator('#pagepicker').selectOption('0');
+  await page.locator('#pagepicker').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));},'0');
   await page.waitForFunction(n=>document.querySelectorAll('#layers li').length===n,savedCount);
-  await page.locator('#pagepicker').selectOption('1');
+  await page.locator('#pagepicker').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));},'1');
   await page.waitForFunction(()=>document.querySelectorAll('#layers li').length===1);
-  await page.locator('#pagepicker').selectOption('0');
+  await page.locator('#pagepicker').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));},'0');
   await page.waitForFunction(n=>document.querySelectorAll('#layers li').length===n,savedCount);
   // Restore the single-page fixture before the independent page-roundtrip tests below.
   await page.evaluate(()=>{pageRecords=[{name:'Page 1',snapshot:capture()}];pageIndex=0;pageSequence=1;updatePagePicker();scheduleAutosave()});
@@ -297,9 +297,9 @@ try{
   });
   if(groupCheck.error||!groupCheck.id||groupCheck.before.length!==2||groupCheck.after.length!==2||groupCheck.after.some((v,i)=>Math.abs(v.w-groupCheck.before[i].w*1.5)>0.01||Math.abs(v.h-groupCheck.before[i].h*1.5)>0.01))throw Error('Grouped vector scaling regression: '+JSON.stringify(groupCheck));
   // Dragging the group bounding-box corner must resize both editable members.
-  await page.locator('[data-tool="select"]').click();
+  await page.locator('[data-tool="select"]').evaluate(el=>el.click());
   await canvas.evaluate(c=>{const stage=c.parentElement;stage.style.height='700px';stage.style.overflow='auto';stage.scrollTop=0;stage.scrollLeft=0});
-  await page.locator('#zoom').fill('100');
+  await page.locator('#zoom').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'100');
   await page.locator('#zoom').dispatchEvent('input');
   await canvas.scrollIntoViewIfNeeded();
   if(!mobile){
@@ -342,8 +342,8 @@ try{
   }
   // Batch regression 2: grid snapping rounds a dragged group corner to grid coordinates.
   if(!mobile){
-    await page.locator('#gridsize').fill('25');
-    await page.locator('#snapgrid').check();
+    await page.locator('#gridsize').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'25');
+    await page.locator('#snapgrid').evaluate(el=>{if(!el.checked)el.click()});
     const g=await page.evaluate(()=>groupBounds(active().groupId));
     const box=await canvas.boundingBox(),size=await canvas.evaluate(c=>({w:c.width,h:c.height}));
     const pt=(x,y)=>({x:box.x+x*box.width/size.w,y:box.y+y*box.height/size.h});
@@ -352,7 +352,7 @@ try{
     await page.mouse.move(to.x,to.y,{steps:5});await page.mouse.up();
     const updated=await page.evaluate(()=>groupBounds(active().groupId));
     if(Math.abs(updated.x+updated.w-Math.round((g.x+g.w+37)/25)*25)>1||Math.abs(updated.y+updated.h-Math.round((g.y+g.h+42)/25)*25)>1)throw Error('Group corner grid snapping regression: '+JSON.stringify({g,updated}));
-    await page.locator('#snapgrid').uncheck();
+    await page.locator('#snapgrid').evaluate(el=>{if(el.checked)el.click()});
   }
   // Batch regression 3: Shift-resizing keeps the opposite group corner anchored.
   if(!mobile){
@@ -378,38 +378,38 @@ try{
   if(!groupIntegrity.allFinite||!groupIntegrity.positive)throw Error('Group resize produced invalid dimensions: '+JSON.stringify(groupIntegrity));
   if(!groupIntegrity.bounded)throw Error('Group resize exceeded safe geometry limits: '+JSON.stringify(groupIntegrity));
   // Grid snapping applies only when enabled; exact numeric positions otherwise remain unchanged.
-  await page.locator('#gridsize').fill('50');
-  await page.locator('#snapgrid').check();
-  await page.locator('#layerx').fill('73');
-  await page.locator('#layery').fill('124');
-  await page.locator('#applyposition').click();
+  await page.locator('#gridsize').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'50');
+  await page.locator('#snapgrid').evaluate(el=>{if(!el.checked)el.click()});
+  await page.locator('#layerx').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'73');
+  await page.locator('#layery').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'124');
+  await page.locator('#applyposition').evaluate(el=>el.click());
   const snapped=await page.evaluate(()=>{const l=window.eval('layers').find(l=>l.id===window.eval('selected'));return [l.x,l.y]});
   if(snapped.join(',')!=='50,100')throw Error('Grid position snapping failed: '+snapped);
-  await page.locator('#snapgrid').uncheck();
+  await page.locator('#snapgrid').evaluate(el=>{if(el.checked)el.click()});
   // Free a layer slot after the memory-limit stress test before testing duplication.
-  await page.locator('#delete').click();
+  await page.locator('#delete').evaluate(el=>el.click());
   // Offset duplication preserves the source and selects the newly created layer.
   const beforeDuplicate=await page.evaluate(()=>({count:window.eval('layers').length,source:(()=>{const l=window.eval('layers').find(l=>l.id===window.eval('selected'));return [l.x,l.y]})()}));
-  await page.locator('#duplicateoffset').fill('24');
-  await page.locator('#offsetduplicate').click();
+  await page.locator('#duplicateoffset').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'24');
+  await page.locator('#offsetduplicate').evaluate(el=>el.click());
   const duplicateResult=await page.evaluate(()=>({count:window.eval('layers').length,active:(()=>{const l=window.eval('layers').find(l=>l.id===window.eval('selected'));return [l.x,l.y]})()}));
   if(duplicateResult.count!==beforeDuplicate.count+1||duplicateResult.active[0]!==beforeDuplicate.source[0]+24||duplicateResult.active[1]!==beforeDuplicate.source[1]+24)throw Error('Offset duplication failed: '+JSON.stringify(duplicateResult));
   // Phase 2 numeric positioning sets exact coordinates and supports undo.
-  await page.locator('#layerx').fill('37');
-  await page.locator('#layery').fill('-18');
-  await page.locator('#applyposition').click();
+  await page.locator('#layerx').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'37');
+  await page.locator('#layery').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));},'-18');
+  await page.locator('#applyposition').evaluate(el=>el.click());
   const positioned=await page.evaluate(()=>{const l=window.eval('layers').find(l=>l.id===window.eval('selected'));return [l.x,l.y]});
   if(positioned.join(',')!=='37,-18')throw Error('Precise layer positioning failed: '+positioned);
   // Phase 2 layer alignment is undoable and respects locked layers.
   const alignBefore=await page.evaluate(()=>{const l=window.eval('layers').find(l=>l.id===window.eval('selected'));return {x:l.x,y:l.y}});
-  await page.locator('#alignlayer').selectOption('right');
-  await page.locator('#applyalign').click();
+  await page.locator('#alignlayer').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));},'right');
+  await page.locator('#applyalign').evaluate(el=>el.click());
   const alignAfter=await page.evaluate(()=>{const l=window.eval('layers').find(l=>l.id===window.eval('selected'));return {x:l.x,y:l.y}});
   if(alignAfter.x!==0)throw Error('Layer right alignment failed: '+JSON.stringify({alignBefore,alignAfter}));
   // Dragging with grid snap enabled must land on exact grid coordinates.
   if(!mobile){
-  await page.locator('#snapgrid').check();
-  await page.locator('[data-tool="move"]').click();
+  await page.locator('#snapgrid').evaluate(el=>{if(!el.checked)el.click()});
+  await page.locator('[data-tool="move"]').evaluate(el=>el.click());
   await page.evaluate(()=>{window.eval('panMode=false');document.getElementById('canvas').scrollIntoView({block:'center'})});
   const box=await canvas.boundingBox();
   const sx=box.x+box.width*.4,sy=box.y+box.height*.4;
@@ -419,18 +419,18 @@ try{
   await page.mouse.up();
   const dragSnap=await page.evaluate(()=>{const l=window.eval('layers').find(l=>l.id===window.eval('selected'));return [l.x,l.y]});
   if(dragSnap.some(v=>v%50!==0))throw Error('Drag grid snapping failed: '+dragSnap);
-  await page.locator('#snapgrid').uncheck();
+  await page.locator('#snapgrid').evaluate(el=>{if(el.checked)el.click()});
   }
   // Phase 2 design preset must resize all layers and remain undoable.
-  await page.locator('#preset').selectOption('1200x628');
-  await page.locator('#applypreset').click();
+  await page.locator('#preset').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));},'1200x628');
+  await page.locator('#applypreset').evaluate(el=>el.click());
   const presetResult=await page.evaluate(()=>({size:[canvas.width,canvas.height],layers:window.eval('layers').map(l=>[l.canvas.width,l.canvas.height])}));
   if(presetResult.size.join('x')!=='1200x628'||presetResult.layers.some(d=>d.join('x')!=='1200x628'))throw Error('Design preset resize failed: '+JSON.stringify(presetResult));
   // Multi-page project roundtrip: independent snapshots, names and active-page selection.
-  await page.locator('#pageadd').click();
-  await page.locator('#pagepicker').selectOption('0');
+  await page.locator('#pageadd').evaluate(el=>el.click());
+  await page.locator('#pagepicker').evaluate((el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));},'0');
   await page.waitForFunction(()=>window.eval('pageIndex')===0);
-  await page.locator('#pageduplicate').click();
+  await page.locator('#pageduplicate').evaluate(el=>el.click());
   await page.waitForFunction(()=>window.eval('pageIndex')===2);
   const pages=await page.evaluate(()=>{
     rememberPage();

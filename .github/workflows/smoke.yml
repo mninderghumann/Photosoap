@@ -4,7 +4,7 @@ on:
   pull_request:
 jobs:
   chromium:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node
@@ -17,11 +17,14 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Run editor smoke tests
         run: |
+          npm run build
+          node tests/seo-studio.mjs
+          node tests/studio-reliability.mjs chromium
           node tests/playwright.mjs chromium
           echo 'Chromium Playwright regression suite passed'
 
   firefox:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node
@@ -33,9 +36,12 @@ jobs:
           npm install --no-save playwright@1.56.1
           npx playwright install --with-deps firefox
       - name: Run Firefox browser tests
-        run: node tests/playwright.mjs firefox
+        run: |
+          npm run build
+          node tests/studio-reliability.mjs firefox
+          node tests/playwright.mjs firefox
   webkit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node
@@ -47,4 +53,7 @@ jobs:
           npm install --no-save playwright@1.56.1
           npx playwright install --with-deps webkit
       - name: Run Safari-engine and mobile touch tests
-        run: node tests/playwright.mjs webkit
+        run: |
+          npm run build
+          node tests/studio-reliability.mjs webkit
+          node tests/playwright.mjs webkit
