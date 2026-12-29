@@ -4,7 +4,7 @@ on:
   pull_request:
 jobs:
   chromium:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node
@@ -24,7 +24,7 @@ jobs:
           echo 'Chromium Playwright regression suite passed'
 
   firefox:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node
@@ -41,7 +41,7 @@ jobs:
           node tests/studio-reliability.mjs firefox
           node tests/playwright.mjs firefox
   webkit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node
